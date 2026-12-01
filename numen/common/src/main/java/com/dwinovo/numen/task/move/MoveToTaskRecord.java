@@ -21,12 +21,19 @@ public final class MoveToTaskRecord extends TaskRecord<Walked> {
     public final Travel travel;
     /** 坐在船上可以驾船过去;不可以(动手的活替自己走路)就只走路,坐着任何载具都要先下来。 */
     public final boolean sailing;
+    /** Terrain edits are disabled for this trip only. */
+    public final boolean terrainChanges;
 
     public MoveToTaskRecord(ServerCall source, Arrival arrival, Travel travel) {
+        this(source, arrival, travel, true);
+    }
+
+    public MoveToTaskRecord(ServerCall source, Arrival arrival, Travel travel, boolean terrainChanges) {
         super(source, source.her().level().getGameTime() + BUDGET_TICKS);
         this.arrival = arrival;
         this.travel = travel;
-        this.sailing = true;
+        this.sailing = terrainChanges;
+        this.terrainChanges = terrainChanges;
     }
 
     private MoveToTaskRecord(TaskRecord<?> parent, long now, Arrival arrival) {
@@ -34,6 +41,7 @@ public final class MoveToTaskRecord extends TaskRecord<Walked> {
         this.arrival = arrival;
         this.travel = Travel.WALK;
         this.sailing = false;
+        this.terrainChanges = true;
     }
 
     /** {@code parent} 这件活够不着时替自己走过去的一趟:挂在它名下,只走路。 */

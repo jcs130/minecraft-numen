@@ -89,6 +89,12 @@ public final class MoveApi {
         return Job.of(new MoveToTaskRecord(call, Arrival.to(args.where(), args.distance().orElse(null)), Travel.WALK));
     }
 
+    @Fn("Walk to a nearby point without breaking or placing blocks.")
+    @Example("numen.move.walk_only({x = 120, y = 64, z = -35}, 2)")
+    public static Job<Walked> walk_only(ServerCall call, Walk args) {
+        return Job.of(new MoveToTaskRecord(call, Arrival.to(args.where(), args.distance().orElse(null)), Travel.WALK, false));
+    }
+
     @Fn("Fly to a place with creative flight and hover there. Only when you may fly (creative); it never uses an elytra.")
     @Example("numen.move.fly({x = 120, y = 64, z = -35})")
     @Example("numen.move.fly(numen.scan.blocks(\"iron_ore\")[1].nearest, 4)")
