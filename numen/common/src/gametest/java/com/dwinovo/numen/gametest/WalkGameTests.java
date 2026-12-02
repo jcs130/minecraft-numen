@@ -38,6 +38,49 @@ public class WalkGameTests {
         return value != null && value.isJsonObject() ? value.getAsJsonObject() : new JsonObject();
     }
 
+    @GameTest(template = "floor16", timeoutTicks = 200, batch = ON_FOOT)
+    public static void walk_only_rejects_an_exact_cell_with_solid_headroom(GameTestHelper helper) {
+        ServerLevel level = helper.getLevel();
+        NumenPlayer companion = spawnBare(helper, "gametest_lowroof", new BlockPos(3, 2, 7), false);
+        BlockPos start = companion.blockPosition();
+        BlockPos target = helper.absolutePos(new BlockPos(9, 2, 7));
+        level.setBlockAndUpdate(target.above(), Blocks.STONE.defaultBlockState());
+        ToolRun walk = lua(companion, "return numen.move.walk_only(" + xyz(target) + ")");
+
+        succeedWhen(helper, () -> {
+            helper.assertTrue(walk.done(), "expected the blocked stance to be refused before the trip");
+            helper.assertTrue(walk.refused() && "no_path".equals(walk.kind()), "expected no_path: " + walk.outcome());
+            helper.assertTrue(walk.outcome().contains("walk_target_blocked")
+                    && walk.hint() != null && walk.hint().contains("move.walk_only"),
+                    "missing usable guidance: " + walk.outcome());
+            helper.assertTrue(companion.blockPosition().equals(start) && level.getBlockState(target.above()).is(Blocks.STONE),
+                    "a blocked target moved the companion or changed the terrain");
+            CompanionFactory.despawn(level.getServer(), companion);
+        });
+    }
+
+    @GameTest(template = "floor16", timeoutTicks = 200, batch = ON_FOOT)
+    public static void walk_only_still_detours_to_a_clear_target(GameTestHelper helper) {
+        ServerLevel level = helper.getLevel();
+        NumenPlayer companion = spawnBare(helper, "gametest_detour", new BlockPos(3, 2, 7), false);
+        BlockPos target = helper.absolutePos(new BlockPos(9, 2, 7));
+        for (int z = 5; z <= 9; z++) {
+            for (int y = 2; y <= 4; y++) {
+                level.setBlockAndUpdate(helper.absolutePos(new BlockPos(6, y, z)), Blocks.STONE.defaultBlockState());
+            }
+        }
+        ToolRun walk = lua(companion, "return numen.move.walk_only(" + xyz(target) + ")");
+
+        succeedWhen(helper, () -> {
+            helper.assertTrue(walk.done(), "detour has not finished");
+            helper.assertTrue(walk.ranToTheEnd() && companion.blockPosition().equals(target),
+                    "did not walk around the wall to the original target: " + walk.outcome());
+            helper.assertTrue(level.getBlockState(helper.absolutePos(new BlockPos(6, 2, 7))).is(Blocks.STONE),
+                    "walk_only broke the wall");
+            CompanionFactory.despawn(level.getServer(), companion);
+        });
+    }
+
     /**
      * 关在木板屋里,目标在屋外,什么都没许:她拆墙出去到达,回执如实说拆了什么,路程回执的数字对得上世界里少掉的木板。
      */

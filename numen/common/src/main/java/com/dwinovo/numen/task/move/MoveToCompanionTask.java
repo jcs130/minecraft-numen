@@ -6,18 +6,21 @@ import com.dwinovo.numen.FailureType;
 import com.dwinovo.numen.script.ErrorKind;
 import com.dwinovo.numen.api.entity.Controls;
 import com.dwinovo.numen.api.entity.NumenPlayer;
+import com.dwinovo.numen.api.sdk.Call;
 import com.dwinovo.numen.api.task.Preparation;
 import com.dwinovo.numen.api.task.TaskResult;
 import com.dwinovo.numen.api.task.TaskState;
 import com.dwinovo.numen.nav.BoatNav;
 import com.dwinovo.numen.nav.Feet;
 import com.dwinovo.numen.nav.NavText;
+import com.dwinovo.numen.nav.Terrain;
 import com.dwinovo.numen.nav.Trip;
 import com.dwinovo.numen.nav.Walked;
 import com.dwinovo.numen.nav.Walking;
 import com.dwinovo.numen.pathing.api.Travel;
 import com.dwinovo.numen.pathing.drive.Admission;
 import com.dwinovo.numen.pathing.drive.Lack;
+import com.dwinovo.numen.pathing.world.Clearance;
 import com.dwinovo.numen.task.base.AbstractCompanionTask;
 import com.dwinovo.numen.task.base.Precondition;
 
@@ -110,6 +113,19 @@ public final class MoveToCompanionTask extends AbstractCompanionTask<MoveToTaskR
     /** 受理之前:去处编得成才受理——站不进去、没东西可用、点名的实体不在了,当场回,不占槽。 */
     @Override
     protected Preparation preparation() {
+        if (!r.terrainChanges && r.arrival.how() == Arrival.How.AT && r.arrival.to() instanceof Where.Cell cell) {
+            Terrain terrain = Terrain.of(player);
+            BlockPos at = cell.pos();
+            // 整格的实心障碍不能开门通过，未加载的列留给寻路。
+            if (terrain.loaded(at.getX(), at.getZ())
+                    && (Clearance.solid(terrain.state(at)) || Clearance.solid(terrain.state(at.above())))
+                    && !terrain.standable(at)) {
+                return Preparation.refused(TaskResult.fail(ErrorKind.NO_PATH,
+                        "walk_target_blocked: a solid block leaves no room to stand at " + at.toShortString()
+                                + ". Check the nearby footing and headroom, or explicitly allow arrival within two blocks.",
+                        Call.of(r.getToolName(), at, 2), value()));
+            }
+        }
         try {
             destination = Destination.of(player, r.arrival, Feet.cell(player));
         } catch (Destination.Gone gone) {
