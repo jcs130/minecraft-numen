@@ -9,8 +9,11 @@ import com.dwinovo.numen.tools.menu.MenuKinds;
 import com.dwinovo.numen.tools.menu.Screen;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.world.inventory.AbstractContainerMenu;
+import net.minecraft.world.inventory.ChestMenu;
 import net.minecraft.world.inventory.CraftingContainer;
+import net.minecraft.world.inventory.CraftingMenu;
 import net.minecraft.world.inventory.DataSlot;
+import net.minecraft.world.inventory.MerchantMenu;
 import net.minecraft.world.inventory.ResultSlot;
 import net.minecraft.world.inventory.Slot;
 import net.minecraft.world.item.ItemStack;
@@ -115,6 +118,72 @@ public final class GuiOps {
         }
         self.closeContainer();
         return true;
+    }
+
+    public record CloseResult(String outcome, String menu, boolean open, boolean cursorOccupied,
+                              boolean temporarySlotsOccupied, boolean canClose, String reason) {}
+
+    private record CloseCheck(String menu, boolean open, boolean cursor, boolean temporary, String reason) {
+        CloseResult result(String outcome, String detail) {
+            return new CloseResult(outcome, menu, open, cursor, temporary, "ready_to_close".equals(reason), detail);
+        }
+    }
+
+    private static CloseCheck checkClose(NumenPlayer self, AbstractContainerMenu menu) {
+        if (menu == null) {
+            return new CloseCheck("UnknownMenu", false, false, false, "menu_unavailable");
+        }
+        Window current = window(self);
+        boolean open = menu != self.inventoryMenu;
+        boolean occupiedCursor = current.cursor().isPresent();
+        boolean chest = menu.getClass() == ChestMenu.class;
+        int grid = 0;
+        int result = 0;
+        int storage = 0;
+        boolean temporary = false;
+        for (WindowSlot slot : current.slots()) {
+            switch (slot.side()) {
+                case GRID -> grid++;
+                case RESULT -> result++;
+                case CONTAINER -> storage++;
+                case YOU -> { }
+            }
+            if (slot.side() != Side.YOU && slot.item().isPresent()
+                    && !(chest && slot.side() == Side.CONTAINER && !slot.output().orElse(false))) {
+                temporary = true;
+            }
+        }
+        boolean known = !open && grid == 4 && result == 1 && storage == 0
+                || menu.getClass() == CraftingMenu.class && grid == 9 && result == 1 && storage == 0
+                || menu.getClass() == MerchantMenu.class && grid == 0 && result <= 1 && storage + result == 3
+                || chest && grid == 0 && result == 0 && storage >= 9 && storage <= 54 && storage % 9 == 0;
+        String reason = !known ? "unsupported_menu"
+                : occupiedCursor ? "cursor_occupied"
+                : temporary ? "temporary_slots_occupied"
+                : open ? "ready_to_close" : "already_closed";
+        String name = current.menu().isEmpty() ? "UnknownMenu" : current.menu();
+        return new CloseCheck(name, open, occupiedCursor, temporary, reason);
+    }
+
+    /** 在一次主线程调用里核对当前界面及其光标、暂存格，再按原版规则关闭。 */
+    public static CloseResult closeIfSafe(NumenPlayer self, String expectedMenu) {
+        AbstractContainerMenu menu = self.containerMenu;
+        CloseCheck before = checkClose(self, menu);
+        if (!before.menu().equals(expectedMenu) || self.containerMenu != menu) {
+            return before.result("refused", "menu_changed");
+        }
+        if (before.reason().equals("already_closed")) {
+            return before.result("unchanged", before.reason());
+        }
+        if (!before.reason().equals("ready_to_close")) {
+            return before.result("refused", before.reason());
+        }
+        boolean closed = close(self);
+        CloseCheck after = checkClose(self, self.containerMenu);
+        if (closed && after.reason().equals("already_closed")) {
+            return after.result("closed", "closed");
+        }
+        return after.result("unconfirmed", "close_unconfirmed");
     }
 
     /**
