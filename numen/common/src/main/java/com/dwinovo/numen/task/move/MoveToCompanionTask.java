@@ -123,7 +123,7 @@ public final class MoveToCompanionTask extends AbstractCompanionTask<MoveToTaskR
                 return Preparation.refused(TaskResult.fail(ErrorKind.NO_PATH,
                         "walk_target_blocked: a solid block leaves no room to stand at " + at.toShortString()
                                 + ". Check the nearby footing and headroom, or explicitly allow arrival within two blocks.",
-                        Call.of("numen.move.walk_only", at, 2), value()));
+                        Call.of(r.getToolName(), at, 2), value()));
             }
         }
         try {
