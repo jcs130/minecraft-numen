@@ -94,6 +94,11 @@ public final class Searches {
         return dispatch(cancelled -> AStar.run(search, cancelled), urgency);
     }
 
+    /** 搜索与交接结果的组装在同一个工作线程完成，再把结果交给调用方。 */
+    public static <T> Pending<T> submit(Search search, Urgency urgency, Function<SearchResult, T> prepare) {
+        return dispatch(cancelled -> prepare.apply(AStar.run(search, cancelled)), urgency);
+    }
+
     /** 一件由搜索组成的活:在工作线程上跑,{@code cancelled} 答是就尽快收手。 */
     @FunctionalInterface
     public interface Job<T> {
