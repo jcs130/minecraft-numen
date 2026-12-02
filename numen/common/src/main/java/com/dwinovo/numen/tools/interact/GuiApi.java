@@ -128,6 +128,17 @@ public final class GuiApi {
         return GuiOps.close(call.her());
     }
 
+    public record SafeClose(@Doc("Exact current menu name from gui.view.") String expectedMenu) {}
+
+    @Fn("Close the expected, supported menu only if the cursor and temporary slots are empty.")
+    @Example("numen.gui.close_if_safe(\"ChestMenu\")")
+    @Note("One server call checks the current menu and closes normally. Chest storage stays in the chest. "
+            + "A dirty, changed, or unsupported menu is left alone. An unconfirmed close must not be replayed.")
+    @SeeAlso("numen.gui.view")
+    public static GuiOps.CloseResult closeIfSafe(ServerCall call, SafeClose args) {
+        return GuiOps.closeIfSafe(call.her(), args.expectedMenu());
+    }
+
     /** 选哪一项。 */
     public record Choose(@Doc("The option's number from numen.gui.view().screen, counted from 1; for a beacon the "
             + "primary effect by name, \"haste\".") Pick option,

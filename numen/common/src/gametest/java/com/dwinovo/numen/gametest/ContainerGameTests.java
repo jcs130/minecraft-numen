@@ -65,6 +65,48 @@ public class ContainerGameTests {
                 .thenSucceed();
     }
 
+    @GameTest(template = "floor16", timeoutTicks = 200, batch = "numen_container")
+    public static void conditional_close_checks_live_menu_and_preserves_stacks(GameTestHelper helper) {
+        BlockPos chest = chestWithDiamonds(helper, new BlockPos(5, 2, 4), 5);
+        var box = (ChestBlockEntity) helper.getLevel().getBlockEntity(chest);
+        NumenPlayer companion = spawnAt(helper, "gametest_safe_close", new BlockPos(3, 2, 4), false);
+        AtomicReference<ToolRun> step = new AtomicReference<>();
+
+        steps(helper)
+                .thenExecute(() -> step.set(lua(companion, "numen.use.block(" + xyz(chest) + ")")))
+                .thenWaitUntil(() -> helper.assertTrue(step.get().done() && step.get().succeeded()
+                        && companion.containerMenu instanceof ChestMenu, "chest did not open"))
+                .thenExecute(() -> step.set(lua(companion, "numen.gui.view()")))
+                .thenWaitUntil(() -> helper.assertTrue(step.get().succeeded()
+                        && step.get().reply().contains("ChestMenu"), "chest view is missing"))
+                .thenExecute(() -> step.set(lua(companion, "numen.gui.close_if_safe('CraftingMenu')")))
+                .thenWaitUntil(() -> helper.assertTrue(step.get().succeeded()
+                        && step.get().reply().contains("menu_changed") && companion.containerMenu instanceof ChestMenu,
+                        "a different expected menu must not close this one"))
+                .thenExecute(() -> {
+                    // 光标可能在已读过界面之后改变；以执行这个原子调用时的状态为准。
+                    companion.containerMenu.setCarried(new net.minecraft.world.item.ItemStack(Items.STICK, 1));
+                    step.set(lua(companion, "numen.gui.close_if_safe('ChestMenu')"));
+                })
+                .thenWaitUntil(() -> helper.assertTrue(step.get().succeeded()
+                        && step.get().reply().contains("cursor_occupied")
+                        && companion.containerMenu instanceof ChestMenu
+                        && companion.containerMenu.getCarried().is(Items.STICK)
+                        && companion.containerMenu.getCarried().getCount() == 1
+                        && companion.getInventory().countItem(Items.STICK) == 0,
+                        "the cursor item or current window changed before a refused close"))
+                .thenExecute(() -> {
+                    companion.containerMenu.setCarried(net.minecraft.world.item.ItemStack.EMPTY);
+                    step.set(lua(companion, "numen.gui.close_if_safe('ChestMenu')"));
+                })
+                .thenWaitUntil(() -> helper.assertTrue(step.get().succeeded()
+                        && step.get().reply().contains("closed") && companion.containerMenu == companion.inventoryMenu
+                        && box.countItem(Items.DIAMOND) == 5 && companion.getInventory().countItem(Items.DIAMOND) == 0,
+                        "an empty-cursor chest must close without moving its stored items"))
+                .thenExecute(() -> CompanionFactory.despawn(helper.getLevel().getServer(), companion))
+                .thenSucceed();
+    }
+
     /**
      * 往塞满圆石的箱子里存钻石:打开箱子,把背包里那叠钻石往箱子那一段送。箱子一格都放不下,这一步的回执说没搬动、
      * 那边满了;钻石还在她身上,箱子原样。
