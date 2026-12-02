@@ -99,7 +99,9 @@ public final class Trip {
     /** 这一趟的记忆:搜索与执行共用。 */
     private final TripMemory memory = new TripMemory();
 
-    private Pending<SearchResult> pending;
+    private record Planned(SearchResult result, TripMemory.Learning learning) {}
+
+    private Pending<Planned> pending;
     private Purpose purpose;
     private Search pendingSearch;
     private Favoring favoring = Favoring.NONE;
@@ -246,7 +248,8 @@ public final class Trip {
                 .within(deadline);
         pendingSearch = search;
         purpose = why;
-        pending = Searches.submit(search, why.urgency);
+        pending = Searches.submit(search, why.urgency,
+                result -> new Planned(result, search.memory().prepare(result.raised())));
     }
 
     /** 在飞的搜索不要了:叫停,连它的输入(快照、成本模型)一起放手。 */
@@ -265,10 +268,11 @@ public final class Trip {
         if (pending == null) {
             return Event.NONE;
         }
-        SearchResult result = pending.poll();
-        if (result == null) {
+        Planned planned = pending.poll();
+        if (planned == null) {
             return Event.NONE;
         }
+        SearchResult result = planned.result();
         // 搜索交了结论,它的输入(快照、成本模型)不再由这里握着;收场要诊断的,各自带着
         Search search = pendingSearch;
         pendingSearch = null;
@@ -284,7 +288,11 @@ public final class Trip {
             allowance.begun(result.startEstimate(), search.advance());
         }
         breathless |= result.breathless();
-        boolean learned = memory.raise(result.raised());
+        boolean sameGoal = search.goal().equals(goal);
+        boolean learned = sameGoal && memory.accept(planned.learning());
+        if (!sameGoal && result.route() == null) {
+            return Event.NONE;
+        }
         if (purpose == Purpose.NEXT) {
             if (result.stop() == SearchResult.Stop.EXHAUSTED) {
                 // 从路线的终点往外走得到的地方都搜过了,没有目标:那里是死路,记进记忆了(估价无穷大)。身体还没走进去,
@@ -368,7 +376,7 @@ public final class Trip {
      * 一次搜索的结论记一行:谁、为什么搜、从哪到哪、规格要点、展开几个节点、在工作线程上跑了多久(连同 CPU、JIT、回收、每节点的读数,见 {@link PathLog#load})与排队多久、为什么停、
      * 交出的路线;DEBUG 再记一行路线上的每一步。
      */
-    private void logSearch(Search search, SearchResult result, Pending<SearchResult> done) {
+    private void logSearch(Search search, SearchResult result, Pending<?> done) {
         Route route = result.route();
         journal.searched(result.expanded(), done.ranNanos(), !result.raised().isEmpty(), result.stop(), result.checks());
         String why = result.blocking() == null || result.arrived() ? ""

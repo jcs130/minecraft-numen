@@ -3,6 +3,7 @@ package com.dwinovo.numen.pathing.search;
 import com.dwinovo.numen.pathing.plan.MoveKind;
 
 import it.unimi.dsi.fastutil.longs.Long2DoubleMap;
+import it.unimi.dsi.fastutil.longs.Long2DoubleMaps;
 import it.unimi.dsi.fastutil.longs.Long2DoubleOpenHashMap;
 import it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap;
 import it.unimi.dsi.fastutil.longs.LongArrayList;
@@ -18,19 +19,25 @@ import net.minecraft.core.BlockPos;
  *       不符就把那一处改掉再规划 [Stentz 1994])。这是世界的事实,换了目标仍然有效。</li>
  * </ul>
  *
- * <p>主线程写;搜索在工作线程上读的是派发那一刻冻下来的一份({@link #frozen}),写不影响在飞的搜索。
+ * <p>搜索只读派发时的快照。在工作线程合并大批估价，主线程只装入合并完成的快照；走不通的步仍由执行端记录。
  */
 public final class TripMemory {
 
-    private final Long2DoubleOpenHashMap raised = new Long2DoubleOpenHashMap();
+    private Long2DoubleOpenHashMap raised = new Long2DoubleOpenHashMap();
+    private boolean raisedShared = true;
     /** 走不通的步:起点 → 依次是走法的序号与落点,两个一组。 */
     private final Long2ObjectOpenHashMap<LongArrayList> blocked = new Long2ObjectOpenHashMap<>();
-    private Frozen frozen = Frozen.NONE;
+    private Frozen frozen = new Frozen(raised, Frozen.NONE.blocked);
     private boolean changed;
+    private boolean blockedChanged;
 
     /** 估价在 {@code cell} 这一格抬高到比原估价多 {@code by}(只升不降);真的升高了为 true。 */
     public boolean raise(long cell, double by) {
         if (by > raised.get(cell)) {
+            if (raisedShared) {
+                raised = raised.clone();
+                raisedShared = false;
+            }
             raised.put(cell, by);
             changed = true;
             return true;
@@ -40,11 +47,29 @@ public final class TripMemory {
 
     /** 一批格的增量;有哪一格真的升高了为 true。 */
     public boolean raise(Long2DoubleMap increments) {
-        boolean raised = false;
-        for (Long2DoubleMap.Entry entry : increments.long2DoubleEntrySet()) {
-            raised |= raise(entry.getLongKey(), entry.getDoubleValue());
+        return accept(frozen().prepare(increments));
+    }
+
+    /** 收下工作线程准备的估价快照。估价已换源时，旧快照无效。 */
+    public boolean accept(Learning learning) {
+        if (learning.before != raised || learning.after == raised) {
+            return false;
         }
-        return raised;
+        raised = learning.after;
+        raisedShared = true;
+        changed = true;
+        return true;
+    }
+
+    /** 不可变的估价交接，保留合并时使用的原快照以拒绝晚到的结果。 */
+    public static final class Learning {
+        private final Long2DoubleOpenHashMap before;
+        private final Long2DoubleOpenHashMap after;
+
+        private Learning(Long2DoubleOpenHashMap before, Long2DoubleOpenHashMap after) {
+            this.before = before;
+            this.after = after;
+        }
     }
 
     /** 这一步在这一趟里走不通。 */
@@ -58,12 +83,14 @@ public final class TripMemory {
         steps.add(kind.ordinal());
         steps.add(to.asLong());
         changed = true;
+        blockedChanged = true;
     }
 
     /** 目标换了:抬高过的估价是对着旧目标算的,不再作数;走不通的步是世界的事实,留着。 */
     public void forgetRaised() {
         if (!raised.isEmpty()) {
-            raised.clear();
+            raised = new Long2DoubleOpenHashMap();
+            raisedShared = false;
             changed = true;
         }
     }
@@ -85,12 +112,19 @@ public final class TripMemory {
     /** 此刻记着的东西冻下来的一份,交给在工作线程上跑的搜索;没变过就还是上一份。 */
     public Frozen frozen() {
         if (changed) {
-            Long2ObjectOpenHashMap<long[]> steps = new Long2ObjectOpenHashMap<>(blocked.size());
-            blocked.forEach((from, list) -> steps.put(from, list.toLongArray()));
-            frozen = new Frozen(new Long2DoubleOpenHashMap(raised), steps);
+            Long2ObjectOpenHashMap<long[]> steps = blockedChanged ? copyBlocked() : frozen.blocked;
+            frozen = new Frozen(raised, steps);
             changed = false;
+            blockedChanged = false;
+            raisedShared = true;
         }
         return frozen;
+    }
+
+    private Long2ObjectOpenHashMap<long[]> copyBlocked() {
+        Long2ObjectOpenHashMap<long[]> steps = new Long2ObjectOpenHashMap<>(blocked.size());
+        blocked.forEach((from, list) -> steps.put(from, list.toLongArray()));
+        return steps;
     }
 
     /** 冻下来的一份:只读,多个线程同时读是安全的。 */
@@ -105,6 +139,24 @@ public final class TripMemory {
         private Frozen(Long2DoubleOpenHashMap raised, Long2ObjectOpenHashMap<long[]> blocked) {
             this.raised = raised;
             this.blocked = blocked;
+        }
+
+        /** 在搜索的工作线程合并估价。旧估价不动，首次有增量时才复制。 */
+        public Learning prepare(Long2DoubleMap increments) {
+            Long2DoubleOpenHashMap merged = raised;
+            var entries = Long2DoubleMaps.fastIterator(increments);
+            while (entries.hasNext()) {
+                Long2DoubleMap.Entry entry = entries.next();
+                long cell = entry.getLongKey();
+                double by = entry.getDoubleValue();
+                if (by > merged.get(cell)) {
+                    if (merged == raised) {
+                        merged = raised.clone();
+                    }
+                    merged.put(cell, by);
+                }
+            }
+            return new Learning(raised, merged);
         }
 
         /** {@code cell}({@link BlockPos#asLong} 编码)的估价比原来多多少。 */
