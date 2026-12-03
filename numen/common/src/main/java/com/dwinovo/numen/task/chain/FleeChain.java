@@ -78,23 +78,18 @@ public final class FleeChain implements Task, Reflex {
         if (now < corneredUntil) {
             return false;
         }
-        boolean beaten = mustBreakOff(companion);
-        if (fleeing) {
-            // 还扛不住、身边还有怪就接着跑;血回来了或者跑开了就收手
-            if (beaten && !Menace.hostilesAround(companion, Menace.FLEE_DISTANCE).isEmpty()) {
-                return true;
-            }
+        // The short chase radius starts a retreat. Once running, the larger
+        // disengagement radius determines when the nearby threat has been left behind.
+        if (!fleeing && chasers(companion).isEmpty()) {
+            return false;
+        }
+        Loadout loadout = Loadout.forTarget(companion, companion);
+        boolean beaten = AttackPlan.breakOff(Menace.effectiveHealth(companion), loadout.hasMelee() || loadout.hasRanged(), true);
+        if (fleeing && (!beaten || Menace.hostilesAround(companion, Menace.FLEE_DISTANCE).isEmpty())) {
             done(companion, beaten);
             return false;
         }
-        return beaten && !chasers(companion).isEmpty();
-    }
-
-    /** 扛不住,或者赤手而有东西在追她。 */
-    private static boolean mustBreakOff(NumenPlayer companion) {
-        Loadout loadout = Loadout.forTarget(companion, companion);
-        return AttackPlan.breakOff(Menace.effectiveHealth(companion), loadout.hasMelee() || loadout.hasRanged(),
-                !chasers(companion).isEmpty());
+        return beaten;
     }
 
     /** 正在针对她的:锁定了她,或刚打了她。 */
