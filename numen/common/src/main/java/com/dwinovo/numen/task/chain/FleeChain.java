@@ -31,8 +31,7 @@ import java.util.List;
  * 它让出身体 {@link #CORNERED_TICKS} 刻,自卫链或手上的仗接着打;那之后再看跑不跑得掉。
  *
  * <h2>落点一次挑定,跑到才换</h2>
- * 方向的连续性就是不绕圈的全部原因。路径每 {@link #REPLAN_TICKS} 刻重算一次,这一刻的怪折进边成本,路线拐开而
- * 目标不变。
+ * 保持同一趟导航,让它完成路线、接续或自行重规划。每次搜索都按当时的威胁计入代价,一次路线尝试有明确的时限。
  */
 public final class FleeChain implements Task, Reflex {
 
@@ -51,10 +50,8 @@ public final class FleeChain implements Task, Reflex {
     /** 离落点这么近就算到了,该重新挑下一个。 */
     private static final double HAVEN_ARRIVED = 2.0;
 
-    /**
-     * 跑的路上多久重算一次路线(刻)。二十刻是怪走四五格的量级;再密就是把路径反复拆了重建,疾跑的加速起不来。
-     */
-    private static final int REPLAN_TICKS = 20;
+    /** 一条撤退路线的最长尝试时间，含绕路和搜索。 */
+    private static final long MAX_ROUTE_TICKS = 60 * 20;
 
     /** 往落点的寻路连续失败几次算"退不掉"。 */
     private static final int MAX_RETREAT_FAILURES = 3;
@@ -80,12 +77,12 @@ public final class FleeChain implements Task, Reflex {
         }
         // The short chase radius starts a retreat. Once running, the larger
         // disengagement radius determines when the nearby threat has been left behind.
-        if (!fleeing && chasers(companion).isEmpty()) {
+        if (!fleeing && chasers(companion, CHASE_RADIUS).isEmpty()) {
             return false;
         }
         Loadout loadout = Loadout.forTarget(companion, companion);
         boolean beaten = AttackPlan.breakOff(Menace.effectiveHealth(companion), loadout.hasMelee() || loadout.hasRanged(), true);
-        if (fleeing && (!beaten || Menace.hostilesAround(companion, Menace.FLEE_DISTANCE).isEmpty())) {
+        if (fleeing && (!beaten || chasers(companion, Menace.FLEE_DISTANCE).isEmpty())) {
             done(companion, beaten);
             return false;
         }
@@ -93,8 +90,8 @@ public final class FleeChain implements Task, Reflex {
     }
 
     /** 正在针对她的:锁定了她,或刚打了她。 */
-    private static List<Mob> chasers(NumenPlayer companion) {
-        return Menace.hostilesAround(companion, CHASE_RADIUS).stream()
+    private static List<Mob> chasers(NumenPlayer companion, double radius) {
+        return Menace.hostilesAround(companion, radius).stream()
                 .filter(m -> m.getTarget() == companion || m == companion.getLastHurtByMob())
                 .toList();
     }
@@ -103,22 +100,23 @@ public final class FleeChain implements Task, Reflex {
     public TaskState tick(NumenPlayer companion) {
         if (!fleeing) {
             fleeing = true;
-            fledFrom = chasers(companion).stream().map(com.dwinovo.numen.api.sdk.EntityLabel::shown).toList();
-            com.dwinovo.numen.Constants.LOG.info("[numen-flee] 扛不住了,跑 —— 身边 {} 只在追",
-                    chasers(companion).size());
+            var nearby = chasers(companion, CHASE_RADIUS);
+            fledFrom = nearby.stream().map(com.dwinovo.numen.api.sdk.EntityLabel::shown).toList();
+            com.dwinovo.numen.Constants.LOG.info("[numen-flee] 扛不住了,跑 —— 身边 {} 只在追", nearby.size());
         }
-        if (haven == null || companion.blockPosition().closerThan(haven, HAVEN_ARRIVED)) {
-            haven = Haven.awayFrom(companion, Menace.hostilesAround(companion, SCAN_RADIUS));
+        if (haven != null && companion.blockPosition().closerThan(haven, HAVEN_ARRIVED)) {
             stopNav();
+            haven = null;
+            retreatFailures = 0;
+        }
+        if (haven == null) {
+            haven = Haven.awayFrom(companion, Menace.hostilesAround(companion, SCAN_RADIUS));
         }
         if (haven == null) {
             // 四下都没有能站的落点:和往落点的路走不通一样,算一次退不掉
             return ++retreatFailures >= MAX_RETREAT_FAILURES ? cornered(companion) : TaskState.RUNNING;
         }
         long now = companion.level().getGameTime();
-        if (nav != null && now - plannedAt >= REPLAN_TICKS) {
-            stopNav();   // 到点重算:落点不变,只让这一刻的怪进边成本
-        }
         if (nav == null) {
             plannedAt = now;
             // 路上要绕开谁:四十格内每一只,经过它们身边的格变贵;落点旁边站着一只怪也算到了,不然她永远到不了、
@@ -127,18 +125,16 @@ public final class FleeChain implements Task, Reflex {
                     .avoiding(() -> Menace.dangers(companion, SCAN_RADIUS));
         }
         Trip.Status status = nav.tick();
-        if (status == Trip.Status.FAILED) {
+        if (status == Trip.Status.ARRIVED) {
+            stopNav();
+            haven = null;
+            retreatFailures = 0;
+        } else if (status == Trip.Status.FAILED || now - plannedAt >= MAX_ROUTE_TICKS) {
             stopNav();
             haven = null;   // 这个方向走不通,下一刻换一个
             if (++retreatFailures >= MAX_RETREAT_FAILURES) {
                 return cornered(companion);
             }
-        } else {
-            if (status == Trip.Status.ARRIVED) {
-                stopNav();
-                haven = null;
-            }
-            retreatFailures = 0;
         }
         return TaskState.RUNNING;
     }
@@ -161,10 +157,11 @@ public final class FleeChain implements Task, Reflex {
     private void done(NumenPlayer companion, boolean stillBeaten) {
         fleeing = false;
         haven = null;
+        retreatFailures = 0;
         stopNav();
         companion.controls().releaseAll();
         com.dwinovo.numen.task.reflex.NumenReflexes.report(companion, this, stillBeaten
-                ? "broke off and ran — nothing hostile is within " + (int) Menace.FLEE_DISTANCE + " blocks now"
+                ? "broke off and ran — nothing pursuing me is within " + (int) Menace.FLEE_DISTANCE + " blocks now"
                 : "ran from a fight I could not take; I can hold my own again", fledFrom);
     }
 
