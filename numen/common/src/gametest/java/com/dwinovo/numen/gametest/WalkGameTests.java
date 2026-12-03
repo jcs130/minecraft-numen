@@ -59,6 +59,43 @@ public class WalkGameTests {
         });
     }
 
+    @GameTest(template = "floor16", timeoutTicks = 220, batch = ON_FOOT)
+    public static void walk_only_refuses_an_airborne_exact_target_but_allows_a_supported_radius(GameTestHelper helper) {
+        ServerLevel level = helper.getLevel();
+        NumenPlayer companion = spawnBare(helper, "gametest_air_target", new BlockPos(3, 2, 7), false);
+        BlockPos start = companion.blockPosition();
+        BlockPos target = helper.absolutePos(new BlockPos(9, 4, 7));
+        ToolRun exact = lua(companion, "return numen.move.walk_only(" + xyz(target) + ")");
+        helper.assertTrue(exact.refused() && exact.outcome().contains("walk_target_unsupported"),
+                "the fully unsupported loaded exact target should be refused at admission: " + exact.outcome());
+        helper.assertTrue(companion.blockPosition().equals(start), "refused walk moved the body");
+
+        ToolRun near = lua(companion, "return numen.move.walk_only(" + xyz(target) + ", 2)");
+        succeedWhen(helper, () -> {
+            helper.assertTrue(near.done() && near.ranToTheEnd(), "a supported nearby berth should work: " + near.outcome());
+            helper.assertTrue(companion.blockPosition().equals(target.below(2)), "did not reach the supported berth");
+            CompanionFactory.despawn(level.getServer(), companion);
+        });
+    }
+
+    @GameTest(template = "floor16", timeoutTicks = 200, batch = ON_FOOT)
+    public static void walk_only_accepts_water_and_ladder_as_supported_stances(GameTestHelper helper) {
+        ServerLevel level = helper.getLevel();
+        NumenPlayer companion = spawnBare(helper, "gametest_walk_stances", new BlockPos(3, 2, 7), false);
+        BlockPos water = helper.absolutePos(new BlockPos(7, 4, 5));
+        level.setBlockAndUpdate(water, Blocks.WATER.defaultBlockState());
+        ToolRun swim = lua(companion, "return numen.move.walk_only(" + xyz(water) + ")");
+        helper.assertTrue(swim.accepted(), "water should qualify as a valid exact stance: " + swim.outcome());
+
+        BlockPos ladder = helper.absolutePos(new BlockPos(7, 4, 9));
+        level.setBlockAndUpdate(ladder.south(), Blocks.STONE.defaultBlockState());
+        level.setBlockAndUpdate(ladder, Blocks.LADDER.defaultBlockState());
+        ToolRun climb = lua(companion, "return numen.move.walk_only(" + xyz(ladder) + ")");
+        helper.assertTrue(climb.accepted(), "a ladder should qualify as a valid exact stance: " + climb.outcome());
+        CompanionFactory.despawn(level.getServer(), companion);
+        helper.succeed();
+    }
+
     @GameTest(template = "floor16", timeoutTicks = 200, batch = ON_FOOT)
     public static void walk_only_still_detours_to_a_clear_target(GameTestHelper helper) {
         ServerLevel level = helper.getLevel();

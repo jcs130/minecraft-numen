@@ -65,6 +65,7 @@ public class NumenGameTestSuite extends CompanionGameTestSuite {
                 RemoteBrainGameTests.class,
                 RespawnGameTests.class,
                 WalkGameTests.class,
+                WalkRetreatGameTests.class,
                 ScriptGameTests.class,
                 ShapeGameTests.class,
                 GeneratorGameTests.class,

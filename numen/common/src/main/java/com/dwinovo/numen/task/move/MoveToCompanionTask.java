@@ -10,6 +10,7 @@ import com.dwinovo.numen.api.sdk.Call;
 import com.dwinovo.numen.api.task.Preparation;
 import com.dwinovo.numen.api.task.TaskResult;
 import com.dwinovo.numen.api.task.TaskState;
+import com.dwinovo.numen.combat.Menace;
 import com.dwinovo.numen.nav.BoatNav;
 import com.dwinovo.numen.nav.Feet;
 import com.dwinovo.numen.nav.NavText;
@@ -60,6 +61,11 @@ public final class MoveToCompanionTask extends AbstractCompanionTask<MoveToTaskR
      *  ({@link #workTicks()} — ticks spent waiting on the planner don't count), bounding how long the LLM goes without
      *  control. Renewals never extend the journey past this. */
     private static final long CHECK_IN_CAP_TICKS = 5 * 60 * 20;
+    private static final int CHASER_RADIUS = 12;
+    private static final int SHORT_ESCAPE_DISTANCE = 8;
+    private static final int CHASER_CHECK_TICKS = 10;
+    private static final String RETREAT_REQUIRED = "walk_interrupted_threat: too weak for a long walk while being chased. "
+            + "Use move.away or a nearby supported escape point, then recover or reassess before continuing.";
 
     /** Ceiling for lease renewals on the work clock (start + {@link #CHECK_IN_CAP_TICKS}); 0 = unset. */
     private long leaseCapWork;
@@ -113,16 +119,16 @@ public final class MoveToCompanionTask extends AbstractCompanionTask<MoveToTaskR
     /** 受理之前:去处编得成才受理——站不进去、没东西可用、点名的实体不在了,当场回,不占槽。 */
     @Override
     protected Preparation preparation() {
-        if (!r.terrainChanges && r.arrival.how() == Arrival.How.AT && r.arrival.to() instanceof Where.Cell cell) {
+        if (r.travel == Travel.WALK && !r.terrainChanges
+                && r.arrival.how() == Arrival.How.AT && r.arrival.to() instanceof Where.Cell cell) {
             Terrain terrain = Terrain.of(player);
             BlockPos at = cell.pos();
-            // 整格的实心障碍不能开门通过，未加载的列留给寻路。
-            if (terrain.loaded(at.getX(), at.getZ())
-                    && (Clearance.solid(terrain.state(at)) || Clearance.solid(terrain.state(at.above())))
-                    && !terrain.standable(at)) {
-                return Preparation.refused(TaskResult.fail(ErrorKind.NO_PATH,
-                        "walk_target_blocked: a solid block leaves no room to stand at " + at.toShortString()
-                                + ". Check the nearby footing and headroom, or explicitly allow arrival within two blocks.",
+            if (terrain.loaded(at.getX(), at.getZ()) && !terrain.standable(at)) {
+                boolean blocked = Clearance.solid(terrain.state(at)) || Clearance.solid(terrain.state(at.above()));
+                String reason = blocked ? "walk_target_blocked: a solid block leaves no room to stand at "
+                        : "walk_target_unsupported: no footing, climbable surface or water stance at ";
+                return Preparation.refused(TaskResult.fail(ErrorKind.NO_PATH, reason + at.toShortString()
+                        + ". Check the nearby footing and headroom, or explicitly allow arrival within two blocks.",
                         Call.of(r.getToolName(), at, 2), value()));
             }
         }
@@ -132,6 +138,9 @@ public final class MoveToCompanionTask extends AbstractCompanionTask<MoveToTaskR
             return Preparation.refused(TaskResult.fail(ErrorKind.NOT_FOUND, gone.getMessage(), null, value()));
         } catch (IllegalArgumentException refused) {
             return Preparation.refused(TaskResult.fail(ErrorKind.NO_PATH, refused.getMessage(), null, value()));
+        }
+        if (needsRetreat()) {
+            return Preparation.refused(TaskResult.fail(ErrorKind.INTERRUPTED, RETREAT_REQUIRED, null, value()));
         }
         if (r.travel != Travel.WALK) {
             admission = Trip.admit(player, r.travel, destination.goal());
@@ -195,8 +204,25 @@ public final class MoveToCompanionTask extends AbstractCompanionTask<MoveToTaskR
         return boat != null ? sailing() : walk();
     }
 
+    /** Ordinary distant walk requests yield to recovery. Explicit retreat and short escape steps still work. */
+    private boolean needsRetreat() {
+        if (r.travel != Travel.WALK || player.getVehicle() != null
+                || (r.arrival.how() != Arrival.How.AT && r.arrival.how() != Arrival.How.NEAR)
+                || !(r.arrival.to() instanceof Where.Cell || r.arrival.to() instanceof Where.Column)
+                || left() <= SHORT_ESCAPE_DISTANCE || !Menace.outmatched(player)) {
+            return false;
+        }
+        return Menace.hostilesAround(player, CHASER_RADIUS).stream()
+                .anyMatch(mob -> mob.getTarget() == player || mob == player.getLastHurtByMob());
+    }
+
     /** 走路的一刻。 */
     private TaskState walk() {
+        if (player.level().getGameTime() % CHASER_CHECK_TICKS == 0 && needsRetreat()) {
+            stopNav();
+            fail(RETREAT_REQUIRED, FailureType.INTERRUPTED);
+            return TaskState.FAILED;
+        }
         // Progress lease: while the walk is making progress, keep the deadline PROGRESS_LEASE ahead — never past the
         // check-in cap. Progress, NOT goal distance, is the liveness signal: healthy routes routinely move away from
         // the goal (skirting a lake, spiraling down), and the flat budget above can't price terrain.
