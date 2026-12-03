@@ -6,6 +6,7 @@ import com.dwinovo.numen.api.entity.CompanionFactory;
 import com.dwinovo.numen.api.entity.NumenPlayer;
 import com.dwinovo.numen.api.task.TaskRecord;
 import com.dwinovo.numen.api.task.TaskState;
+import com.dwinovo.numen.nav.Trip;
 import com.dwinovo.numen.task.chain.FleeChain;
 import com.dwinovo.numen.task.move.Arrival;
 import com.dwinovo.numen.task.move.MoveToCompanionTask;
@@ -97,10 +98,37 @@ public class WalkRetreatGameTests {
         // The pursuer falls behind the activation radius but remains within the established retreat radius.
         foe.moveTo(body.getX() + 13, body.getY(), body.getZ(), 0, 0);
         helper.assertTrue(escape.canRun(body), "retreat stopped while the same pursuer was still nearby");
+        // A different hostile can remain nearby without pursuing this body.
+        Zombie bystander = chaser(helper, body);
+        bystander.setTarget(null);
         foe.discard();
-        helper.assertTrue(!escape.canRun(body), "retreat did not release the body after threats were gone");
+        helper.assertTrue(!escape.canRun(body), "retreat did not release the body after its pursuers were gone");
+        bystander.discard();
         CompanionFactory.despawn(helper.getLevel().getServer(), body);
         helper.succeed();
+    }
+
+    @GameTest(template = "floor16", timeoutTicks = 100, batch = BATCH)
+    public static void flee_retains_the_same_trip_past_one_second(GameTestHelper helper) {
+        NumenPlayer body = spawnBare(helper, "gametest_flee_trip", new BlockPos(1, 2, 7), false);
+        var escape = new FleeChain();
+        // Use a route wholly inside this fixture, with enough walking distance to span more than twenty ticks.
+        try {
+            var haven = FleeChain.class.getDeclaredField("haven");
+            haven.setAccessible(true);
+            haven.set(escape, helper.absolutePos(new BlockPos(15, 2, 7)));
+        } catch (ReflectiveOperationException error) {
+            throw new AssertionError(error);
+        }
+        escape.tick(body);
+        Trip original = Trip.current(body);
+        helper.assertTrue(original != null, "flee did not start a trip");
+        steps(helper).thenIdle(21).thenExecute(() -> {
+            escape.tick(body);
+            boolean retained = Trip.current(body) == original;
+            CompanionFactory.despawn(helper.getLevel().getServer(), body);
+            helper.assertTrue(retained, "flee discarded a running trip after one second");
+        }).thenSucceed();
     }
 
     private static Zombie chaser(GameTestHelper helper, NumenPlayer body) {
