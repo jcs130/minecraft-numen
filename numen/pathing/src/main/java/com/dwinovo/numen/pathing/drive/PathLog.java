@@ -149,6 +149,18 @@ public final class PathLog {
         return out.toString();
     }
 
+    /**
+     * 先按不改地形搜的那一遍({@link com.dwinovo.numen.pathing.search.SearchResult.Unchanged}):它交了路,还是
+     * 它怎么停的、展开了几个节点之后才按规格搜;没有那一遍为空串。
+     */
+    public static String unchanged(SearchResult.Unchanged first) {
+        if (first == null) {
+            return "";
+        }
+        return first.answered() ? " 原地形可达"
+                :  " 原地形展开 " + first.expanded() + " 停因 " + first.stop();
+    }
+
     /** 一条路线的要点:几步、各种走法几步、总代价、改几格、起终点,有水下的加上几段、最长憋几刻、最少还剩几刻。 */
     public static String route(Route route) {
         String dives = "";

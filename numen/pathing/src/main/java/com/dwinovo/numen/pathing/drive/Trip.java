@@ -391,9 +391,9 @@ public final class Trip {
                 : " 离目标最近处朝目标的步被拒:" + PathLog.blocking(result.blocking());
         String what = route == null ? "没交出路线"
                 : (result.arrived() ? "到目标 " : result.reached() ? "到这一段的终点 " : "往边界推进 ") + PathLog.route(route);
-        PathLog.info("{} 搜索 {} {} 去 {} {} 展开 {} 时限 {} 用时 {}({}) 排队 {} 停因 {} {}{}", who, purpose.label,
+        PathLog.info("{} 搜索 {} {} 去 {} {} 展开 {}{} 时限 {} 用时 {}({}) 排队 {} 停因 {} {}{}", who, purpose.label,
                 PathLog.pos(search.start()), search.goal(), PathLog.spec(search.model().spec()), result.expanded(),
-                search.deadline() == Deadline.NONE ? "-" : PathLog.ms(search.deadline().nanos()),
+                PathLog.unchanged(result.unchanged()), search.deadline() == Deadline.NONE ? "-" : PathLog.ms(search.deadline().nanos()),
                 PathLog.ms(done.ranNanos()), PathLog.load(done, result.expanded()), PathLog.ms(done.queuedNanos()), result.stop(),
                 what, result.raised().isEmpty() ? why : " 抬高了 " + result.raised().size() + " 格的估价" + why);
         if (route != null && PathLog.debugging()) {
