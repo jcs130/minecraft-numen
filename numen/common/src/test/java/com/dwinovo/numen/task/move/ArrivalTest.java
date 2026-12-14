@@ -1,11 +1,20 @@
 package com.dwinovo.numen.task.move;
 
 import java.util.List;
+import java.util.Optional;
 
+import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 
+import com.dwinovo.numen.nav.Walked;
+import com.dwinovo.numen.pathing.Vanilla;
+
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.registries.Registries;
+import net.minecraft.resources.ResourceKey;
+import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.phys.Vec3;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -14,6 +23,28 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 class ArrivalTest {
 
     private static final BlockPos P = new BlockPos(1, 2, 3);
+
+    @BeforeAll
+    static void boot() {
+        Vanilla.boot();
+    }
+
+    @Test
+    void arrivalNeedsAnExplicitServerWorldAndKeepsTheDoorRecord() {
+        Vec3 pos = Vec3.atBottomCenterOf(P);
+        Walked old = new Walked(pos, 0, 0, 0, List.of(), List.of(), List.of(), 0,
+                List.of(), List.of(), false, List.of());
+        Walked hosted = new Walked(pos, 0, 0, 0, List.of(), List.of(), List.of(P), List.of(), 0,
+                List.of(), List.of(), false, List.of());
+        assertEquals(Optional.empty(), old.worldKey());
+        assertEquals(Optional.empty(), hosted.worldKey());
+        assertEquals(List.of(), old.openedAt());
+        Walked result = hosted.inWorld(ResourceKey.create(Registries.DIMENSION,
+                ResourceLocation.fromNamespaceAndPath("test", "same_shape")));
+        assertEquals(Optional.of("test:same_shape"), result.worldKey());
+        assertEquals(pos, result.pos());
+        assertEquals(List.of(P), result.openedAt());
+    }
 
     @Test
     void aPositionIsStoodInAndABlockIsGoneBeside() {

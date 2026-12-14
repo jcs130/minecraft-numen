@@ -39,6 +39,52 @@ public class WalkGameTests {
     }
 
     @GameTest(template = "floor16", timeoutTicks = 200, batch = ON_FOOT)
+    public static void walk_receipt_names_actual_world_at_the_current_cell(GameTestHelper helper) {
+        ServerLevel level = helper.getLevel();
+        NumenPlayer companion = spawnBare(helper, "gametest_wkey", new BlockPos(3, 2, 7), false);
+        BlockPos start = companion.blockPosition();
+        ToolRun walk = lua(companion, "return numen.move.walk_only(" + xyz(start) + ")");
+        succeedWhen(helper, () -> {
+            helper.assertTrue(walk.done() && walk.ranToTheEnd(), "walk to self failed: " + walk.outcome());
+            JsonObject account = returned(walk);
+            helper.assertTrue(account.has("world_key")
+                    && account.get("world_key").getAsString().equals(level.dimension().location().toString()),
+                    "incorrect terminal world: " + account);
+            helper.assertTrue(account.has("pos") && account.get("distance_left").getAsDouble() < 1,
+                    "missing the original position or distance fields: " + account);
+            CompanionFactory.despawn(level.getServer(), companion);
+        });
+    }
+
+    /** 异世界里的同一坐标，不能替起始世界验收这趟路。 */
+    @GameTest(template = "floor16", timeoutTicks = 300, batch = ON_FOOT)
+    public static void walk_rejects_an_identical_target_in_another_world(GameTestHelper helper) {
+        ServerLevel level = helper.getLevel();
+        ServerLevel nether = level.getServer().getLevel(net.minecraft.world.level.Level.NETHER);
+        helper.assertTrue(nether != null, "this server has no nether");
+        BlockPos target = helper.absolutePos(new BlockPos(13, 2, 7));
+        generateChunks(nether, target, 2);
+        nether.setBlockAndUpdate(target.below(), Blocks.STONE.defaultBlockState());
+        nether.setBlockAndUpdate(target, Blocks.AIR.defaultBlockState());
+        nether.setBlockAndUpdate(target.above(), Blocks.AIR.defaultBlockState());
+        NumenPlayer companion = spawnBare(helper, "gametest_wshift", new BlockPos(3, 2, 7), false);
+        ToolRun walk = lua(companion, "return numen.move.walk_only(" + xyz(target) + ", 2)");
+        helper.assertTrue(walk.accepted() && !walk.done(), "the walk must be in flight");
+        companion.changeDimension(new net.minecraft.world.level.portal.DimensionTransition(
+                nether, net.minecraft.world.phys.Vec3.atBottomCenterOf(target), net.minecraft.world.phys.Vec3.ZERO,
+                0.0f, 0.0f, net.minecraft.world.level.portal.DimensionTransition.DO_NOTHING));
+        succeedWhen(helper, () -> {
+            helper.assertTrue(walk.done(), "the old world walk is still running");
+            helper.assertTrue(!walk.ranToTheEnd() && "interrupted".equals(walk.kind())
+                    && walk.outcome().contains("move_world_changed"), "unexpected result: " + walk.outcome());
+            helper.assertTrue(walk.task().getResult().value() instanceof com.dwinovo.numen.nav.Walked account
+                    && account.worldKey().orElse("").equals(nether.dimension().location().toString()),
+                    "the rejected walk must report its actual world");
+            CompanionFactory.despawn(level.getServer(), companion);
+        });
+    }
+
+    @GameTest(template = "floor16", timeoutTicks = 200, batch = ON_FOOT)
     public static void walk_only_rejects_an_exact_cell_with_solid_headroom(GameTestHelper helper) {
         ServerLevel level = helper.getLevel();
         NumenPlayer companion = spawnBare(helper, "gametest_lowroof", new BlockPos(3, 2, 7), false);

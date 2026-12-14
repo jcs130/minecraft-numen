@@ -26,8 +26,10 @@ import com.dwinovo.numen.task.base.AbstractCompanionTask;
 import com.dwinovo.numen.task.base.Precondition;
 
 import net.minecraft.core.BlockPos;
+import net.minecraft.resources.ResourceKey;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.vehicle.Boat;
+import net.minecraft.world.level.Level;
 import net.minecraft.world.phys.Vec3;
 
 /**
@@ -72,6 +74,8 @@ public final class MoveToCompanionTask extends AbstractCompanionTask<MoveToTaskR
 
     /** 编好的去处:受理之前编过就用那一份,动手的活派下来的子活开工时现编。 */
     private Destination destination;
+    /** 目标与路径只在受理时的世界有意义，即使另一个世界恰有同一坐标。 */
+    private final ResourceKey<Level> originWorld;
     /** 飞的一趟受理时问过的结论(带着排好的滑翔计划);走的一趟为 null。 */
     private Admission admission;
     /** 这一趟驾船:航线的船腿;走路的一趟为 null。 */
@@ -87,6 +91,17 @@ public final class MoveToCompanionTask extends AbstractCompanionTask<MoveToTaskR
 
     public MoveToCompanionTask(NumenPlayer player, MoveToTaskRecord record) {
         super(player, record);
+        this.originWorld = player.level().dimension();
+    }
+
+    private boolean worldChanged() {
+        ResourceKey<Level> actual = player.level().dimension();
+        if (originWorld.equals(actual)) {
+            return false;
+        }
+        fail("move_world_changed: expected " + originWorld.location() + ", now in " + actual.location()
+                + ". Read your current world and position before choosing a new route.", FailureType.INTERRUPTED);
+        return true;
     }
 
     /**
@@ -157,6 +172,9 @@ public final class MoveToCompanionTask extends AbstractCompanionTask<MoveToTaskR
 
     @Override
     protected void onStart() {
+        if (worldChanged()) {
+            return;
+        }
         if (destination == null) {
             try {
                 destination = Destination.of(player, r.arrival, Feet.cell(player));
@@ -201,7 +219,11 @@ public final class MoveToCompanionTask extends AbstractCompanionTask<MoveToTaskR
 
     @Override
     protected TaskState onTick() {
-        return boat != null ? sailing() : walk();
+        if (worldChanged()) {
+            return TaskState.FAILED;
+        }
+        TaskState state = boat != null ? sailing() : walk();
+        return state == TaskState.SUCCESS && worldChanged() ? TaskState.FAILED : state;
     }
 
     /** Ordinary distant walk requests yield to recovery. Explicit retreat and short escape steps still work. */
@@ -335,7 +357,7 @@ public final class MoveToCompanionTask extends AbstractCompanionTask<MoveToTaskR
     /** 走完(或停下)时她在哪、离目标还差多远、这一路做了什么。 */
     @Override
     protected Walked value() {
-        return walked(player.position(), Math.round(left() * 10.0) / 10.0);
+        return walked(player.position(), Math.round(left() * 10.0) / 10.0).inWorld(player.level().dimension());
     }
 
     /** Success copy — always names the real position so the model learns the terrain. */

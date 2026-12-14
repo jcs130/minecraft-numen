@@ -238,7 +238,7 @@ public final class FollowCompanionTask extends AbstractCompanionTask<FollowTaskR
     protected Walked value() {
         Entity target = target(player);
         double left = target == null ? 0 : Math.max(0, player.position().distanceTo(target.position()) - r.keepWithin);
-        return walked(player.position(), Math.round(left * 10.0) / 10.0);
+        return walked(player.position(), Math.round(left * 10.0) / 10.0).inWorld(player.level().dimension());
     }
 
     @Override

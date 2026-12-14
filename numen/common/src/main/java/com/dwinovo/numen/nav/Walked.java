@@ -1,10 +1,13 @@
 package com.dwinovo.numen.nav;
 
 import java.util.List;
+import java.util.Optional;
 
 import com.dwinovo.numen.api.sdk.Doc;
 
 import net.minecraft.core.BlockPos;
+import net.minecraft.resources.ResourceKey;
+import net.minecraft.world.level.Level;
 import net.minecraft.world.phys.Vec3;
 
 /**
@@ -22,6 +25,8 @@ public record Walked(@Doc("Where you stand now (decimals).") Vec3 pos,
                      @Doc("Every cell it placed on the way (bridge, pillar and step blocks), in order; the receipt text "
                              + "lists only the first few of each kind. Break them again with numen.work.dig to clear the "
                              + "way behind you.") List<BlockPos> placedAt,
+                     @Doc("Every door, fence gate or trapdoor it opened on the way and left open, in order.")
+                     List<BlockPos> openedAt,
                      @Doc("What your owner or the rules ruled about the cells it wanted to change on the way: asked and "
                              + "allowed, asked and refused, refused outright.") List<Ruling> rulings,
                      @Doc("Blocks it flew on the way (creative flight; a straight-line sum over the flying steps); 0 when it "
@@ -29,11 +34,36 @@ public record Walked(@Doc("Where you stand now (decimals).") Vec3 pos,
                      @Doc("Where it took off from the ground, in order.") List<BlockPos> tookOffAt,
                      @Doc("Where it came down to the ground, in order.") List<BlockPos> landedAt,
                      @Doc("You are still flying where you ended up: hovering in the air, not on the ground.") boolean flying,
-                     @Doc("Each elytra glide it made on the way, in order; empty when it flew no glide.") List<Gliding> glided) {
+                     @Doc("Each elytra glide it made on the way, in order; empty when it flew no glide.") List<Gliding> glided,
+                     @Doc("The server world key of pos, including the namespace. Missing on older receipts.")
+                     Optional<String> worldKey) {
+
+    /** 保留原构造签名；旧调用方没有提供世界，不能从坐标推断。 */
+    public Walked(Vec3 pos, double distanceLeft, int dug, int placed, List<BlockPos> dugAt,
+                  List<BlockPos> placedAt, List<Ruling> rulings, double flown,
+                  List<BlockPos> tookOffAt, List<BlockPos> landedAt, boolean flying, List<Gliding> glided) {
+        this(pos, distanceLeft, dug, placed, dugAt, placedAt, List.of(), rulings, flown,
+                tookOffAt, landedAt, flying, glided);
+    }
+
+    /** 托管端 Journey 已经记录沿途打开的门。 */
+    public Walked(Vec3 pos, double distanceLeft, int dug, int placed, List<BlockPos> dugAt,
+                  List<BlockPos> placedAt, List<BlockPos> openedAt, List<Ruling> rulings, double flown,
+                  List<BlockPos> tookOffAt, List<BlockPos> landedAt, boolean flying, List<Gliding> glided) {
+        this(pos, distanceLeft, dug, placed, dugAt, placedAt, openedAt, rulings, flown,
+                tookOffAt, landedAt, flying, glided, Optional.empty());
+    }
+
+    /** 与坐标在同一服务器刻、同一个身体上采样。 */
+    public Walked inWorld(ResourceKey<Level> world) {
+        return new Walked(pos, distanceLeft, dug, placed, dugAt, placedAt, openedAt, rulings, flown,
+                tookOffAt, landedAt, flying, glided, Optional.of(world.location().toString()));
+    }
 
     public Walked {
         dugAt = List.copyOf(dugAt);
         placedAt = List.copyOf(placedAt);
+        openedAt = List.copyOf(openedAt);
         rulings = List.copyOf(rulings);
         tookOffAt = List.copyOf(tookOffAt);
         landedAt = List.copyOf(landedAt);
