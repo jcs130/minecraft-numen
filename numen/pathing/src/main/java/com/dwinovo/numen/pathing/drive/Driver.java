@@ -269,7 +269,7 @@ public final class Driver implements Segment {
                     halt(trip.spentOut());
                     return;
                 }
-                trip.fromBody(node);
+                trip.fromBody(node, rig.world());
             }
             watchdog.waiting(body.position());
             return;
