@@ -1,6 +1,7 @@
 package com.dwinovo.numen.pathing.search;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -49,6 +50,35 @@ class HandOverTest {
                 new HandOver.Candidate(2, 20, 20, false),
                 new HandOver.Candidate(3, 8, 25, false)));
         assertEquals(java.util.List.of(2, 3, 0), order.stream().map(HandOver.Candidate::node).toList());
+    }
+
+    @Test
+    void partialEndpointsMustNotSendANearbyWalkerAChunkFurtherAway() {
+        Goal near = Goals.within(Goals.at(new BlockPos(-453, 72, -400)), 0, 2);
+        assertFalse(Goals.allowsFrontier(near, new BlockPos(-453, 72, -415), new BlockPos(-448, 95, -423)));
+        Goal stairs = Goals.within(Goals.at(new BlockPos(-321, 68, -3)), 0, 1);
+        assertFalse(Goals.allowsFrontier(stairs, new BlockPos(-317, 67, 0), new BlockPos(-354, 69, -3)));
+        Goal approach = Goals.within(Goals.at(new BlockPos(-441, 67, -393)), 0, 2);
+        assertFalse(Goals.allowsFrontier(approach, new BlockPos(-455, 68, -399), new BlockPos(-403, 106, -432)));
+    }
+
+    @Test
+    void aReversibleLocalDetourIsStillConsideredAfterADistantFrontier() {
+        TestWorld flat = new TestWorld().floor(-40, -4, 20, 4, Y - 1);
+        BlockPos start = new BlockPos(0, Y, 0);
+        Route distant = full(flat, start, start.west(32));
+        Route local = full(flat, start, start.west(8));
+        Goal goal = Goals.at(start.east(5));
+        var candidates = java.util.List.of(new HandOver.Candidate(0, 1, 1, false),
+                new HandOver.Candidate(1, 2, 2, false));
+        assertEquals(local, HandOver.choose(candidates, i -> i == 0 ? distant : local, goal));
+        assertNull(HandOver.choose(candidates, i -> distant, goal));
+        assertTrue(Goals.allowsFrontier(goal, start, start.west(16)));
+        assertFalse(Goals.allowsFrontier(goal, start, start.west(17)));
+        assertTrue(Goals.allowsFrontier(Goals.column(5, 0), start, start.above(32)));
+        assertTrue(Goals.allowsFrontier(Goals.within(Goals.at(start), 6, Double.POSITIVE_INFINITY), start, start.west(32)));
+        assertTrue(Goals.allowsFrontier(Goals.at(start.east(40)), start, start.west(32)));
+        assertTrue(Goals.allowsFrontier(Goals.level(Y + 1), start, start.below(32)));
     }
 
     @Test

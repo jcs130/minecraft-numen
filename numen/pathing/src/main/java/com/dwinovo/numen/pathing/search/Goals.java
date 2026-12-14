@@ -93,6 +93,34 @@ public final class Goals {
         return new Within(center, min, max);
     }
 
+    /**
+     * 近处有明确去向时,不把一次未搜完的边界当作绕远路的凭据。离目标一块区块宽以内,
+     * 只接离目标不比现在多出一块区块宽的半程。完整路线与已搜到的段终点不经过这里。
+     * 只给列时不计高度。保持距离、避险、追实体、指定交互面都没有这里要量的静态去向。
+     */
+    static boolean allowsFrontier(Goal goal, BlockPos start, BlockPos end) {
+        Position target;
+        double radius;
+        if (goal instanceof Position at) {
+            target = at;
+            radius = 0;
+        } else if (goal instanceof Within near && near.min == 0 && Double.isFinite(near.max)) {
+            target = near.center;
+            radius = near.max;
+        } else {
+            return true;
+        }
+        if (target.x == null) {
+            return true;
+        }
+        double distance = Math.sqrt(target.distanceSqr(start.getX(), start.getY(), start.getZ()));
+        double margin = net.minecraft.core.SectionPos.SECTION_SIZE;
+        if (distance > radius + margin) {
+            return true;
+        }
+        return target.distanceSqr(end.getX(), end.getY(), end.getZ()) <= (distance + margin) * (distance + margin);
+    }
+
     // ==================== 用 ====================
 
     /**
