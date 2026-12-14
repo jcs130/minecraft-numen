@@ -71,11 +71,11 @@ public final class HandOver {
     /**
      * 交出的半程:按 {@link #order} 的先后,走到它的路线({@code route})截得出一截的头一个;最多试 {@link #TRIES} 个,都截不出为 null。
      */
-    static Route choose(List<Candidate> frontier, IntFunction<Route> route) {
+    static Route choose(List<Candidate> frontier, IntFunction<Route> route, Goal goal) {
         List<Candidate> order = order(frontier);
         for (int i = 0; i < order.size() && i < TRIES; i++) {
             Route cut = cut(route.apply(order.get(i).node()));
-            if (cut != null) {
+            if (cut != null && Goals.allowsFrontier(goal, cut.start(), cut.end())) {
                 return cut;
             }
         }

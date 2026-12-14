@@ -518,7 +518,7 @@ public final class AStar {
                         estimate.at(BlockPos.getX(at), BlockPos.getY(at), BlockPos.getZ(at)), nodes.air[n].held() > 0));
             }
         }
-        return HandOver.choose(frontier, this::route);
+        return HandOver.choose(frontier, this::route, goal);
     }
 
     /**
